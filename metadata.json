@@ -1,0 +1,7 @@
+{
+  "name": "ShiftMaster",
+  "description": "Sistema de gestión de personal, planificación de turnos y motor de IA para asignación automática de horarios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+

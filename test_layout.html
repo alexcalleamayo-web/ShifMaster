@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-200 h-screen flex items-center justify-center p-3">
+
+<!-- Modal 1: Current Broken Layout -->
+<div class="relative w-full max-w-sm max-h-[50vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden mr-4">
+  <div class="px-5 py-4 bg-slate-100 border-b shrink-0">
+    <h3>Broken Modal Header</h3>
+  </div>
+  <form class="flex flex-col flex-1 min-h-0 w-full">
+    <div class="overflow-y-auto p-5 flex flex-col gap-4">
+      <div class="h-20 bg-blue-200">Content</div>
+      <div class="h-20 bg-blue-200">Content</div>
+      <div class="h-20 bg-blue-200">Content</div>
+      <div class="h-20 bg-blue-200">Content</div>
+      <div class="h-20 bg-blue-200">Content</div>
+    </div>
+    <div class="px-5 py-3 bg-slate-100 border-t shrink-0">
+      Footer
+    </div>
+  </form>
+</div>
+
+<!-- Modal 2: Fixed Layout -->
+<div class="relative w-full max-w-sm max-h-[50vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+  <div class="px-5 py-4 bg-slate-100 border-b shrink-0">
+    <h3>Fixed Modal Header</h3>
+  </div>
+  <form class="flex flex-col min-h-0 w-full">
+    <div class="overflow-y-auto p-5 flex flex-col gap-4">
+      <div class="h-20 bg-green-200">Content</div>
+      <div class="h-20 bg-green-200">Content</div>
+      <div class="h-20 bg-green-200">Content</div>
+      <div class="h-20 bg-green-200">Content</div>
+      <div class="h-20 bg-green-200">Content</div>
+    </div>
+    <div class="px-5 py-3 bg-slate-100 border-t shrink-0">
+      Footer
+    </div>
+  </form>
+</div>
+
+</body>
+</html>
