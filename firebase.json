@@ -1,0 +1,25 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-android-shiftmas-7bbe5243-67ff-4b45-bcdd-92c2eae4fefa",
+      "rules": "firestore.rules"
+    }
+  ],
+  "hosting": {
+    "public": "app/src/main/assets",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ]
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8085
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}

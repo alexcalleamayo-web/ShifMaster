@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ShiftMaster"
+rootProject.name = "DAILYPRO"
 
 include(":app")

@@ -1,0 +1,324 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() >= 3 &&
+             request.auth.token.email.size() <= 200 &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedSupervisor() {
+      return hasVerifiedEmail() &&
+             request.auth.token.email.lower() == 'alex.calle.amayo@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAllowedWorkspace(workspaceId) {
+      return workspaceId == 'main_store';
+    }
+
+    function isAllowedSectionId(sectionId) {
+      return sectionId in [
+        'areas',
+        'roles',
+        'employees',
+        'shifts',
+        'criteria',
+        'rules',
+        'assignments',
+        'store_schedules',
+        'exec_config',
+        'next_exec'
+      ];
+    }
+
+    function workspaceExists(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function isApprovedMember(workspaceId) {
+      return hasVerifiedEmail() && (
+        isBootstrappedSupervisor() ||
+        (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.status == 'approved'
+        )
+      );
+    }
+
+    function isSupervisor(workspaceId) {
+      return hasVerifiedEmail() && (
+        isBootstrappedSupervisor() ||
+        (
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.status == 'approved' &&
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role == 'supervisor'
+        )
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorkspace(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorkspaceMember(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.role is string && data.role in ['usuario', 'auditor', 'supervisor'] &&
+             data.status is string && data.status in ['pending', 'approved', 'blocked'] &&
+             (!('linkedEmployeeId' in data) || data.linkedEmployeeId == null || (data.linkedEmployeeId is string && data.linkedEmployeeId.size() <= 80)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSection(data, sectionId) {
+      return data.sectionKey is string &&
+             data.sectionKey.size() >= 1 &&
+             data.sectionKey.size() <= 40 &&
+             data.sectionKey == sectionId &&
+             isAllowedSectionId(data.sectionKey) &&
+             data.payload is map &&
+             data.revision is int && data.revision >= 1 && data.revision <= 1000000000 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- 1. PRIVATE USER PROFILES (PII STRICTLY ISOLATED TO OWNER) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       hasVerifiedEmail() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       hasVerifiedEmail() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       isOwner(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Update own Google profile details
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- 2. SHARED TEAM WORKSPACE ---
+    match /workspaces/{workspaceId} {
+      allow get: if hasVerifiedEmail() && isValidId(workspaceId) && isAllowedWorkspace(workspaceId);
+      allow list: if false;
+
+      allow create: if hasVerifiedEmail() &&
+                       isValidId(workspaceId) &&
+                       isAllowedWorkspace(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['name', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'createdByUid', 'createdAt', 'updatedAt']);
+
+      allow update: if hasVerifiedEmail() &&
+                       isValidId(workspaceId) &&
+                       isAllowedWorkspace(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       isSupervisor(workspaceId) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Supervisor renames workspace
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+                       );
+
+      allow delete: if false;
+
+      // --- 2a. GMAIL ACCESS DIRECTORY (SUPERVISOR APPROVAL, PROMOTION, BLOCKING & DELETION) ---
+      match /members/{memberId} {
+        // Owner can read own membership status; Supervisors can read all member profiles
+        allow get: if hasVerifiedEmail() &&
+                      isValidId(workspaceId) &&
+                      isValidId(memberId) &&
+                      isAllowedWorkspace(workspaceId) &&
+                      (isOwner(memberId) || isSupervisor(workspaceId));
+
+        // Only Supervisors can list the team's Gmail access directory
+        allow list: if hasVerifiedEmail() &&
+                       isValidId(workspaceId) &&
+                       isAllowedWorkspace(workspaceId) &&
+                       isSupervisor(workspaceId);
+
+        allow create: if hasVerifiedEmail() &&
+                         isValidId(workspaceId) &&
+                         isValidId(memberId) &&
+                         isAllowedWorkspace(workspaceId) &&
+                         isOwner(memberId) &&
+                         isValidWorkspaceMember(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().email == request.auth.token.email.lower() &&
+                         incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'displayName', 'photoUrl', 'role', 'status', 'linkedEmployeeId', 'createdAt', 'updatedAt']) &&
+                         workspaceExists(workspaceId) &&
+                         (
+                           // Tier 1: Bootstrapped primary supervisor auto-approved
+                           (isBootstrappedSupervisor() && incoming().role == 'supervisor' && incoming().status == 'approved') ||
+                           // Tier 2: Every new user starts as 'usuario' + 'pending' until Supervisor approves
+                           (incoming().role == 'usuario' && incoming().status == 'pending')
+                         );
+
+        allow update: if hasVerifiedEmail() &&
+                         isValidId(workspaceId) &&
+                         isValidId(memberId) &&
+                         isAllowedWorkspace(workspaceId) &&
+                         isValidWorkspaceMember(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action 1: Owner refreshes own Google name/photo (cannot alter role, status, or email)
+                           (
+                             'email' in existing() &&
+                             incoming().email == existing().email &&
+                             isOwner(memberId) &&
+                             incoming().role == existing().role &&
+                             incoming().status == existing().status &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt'])
+                           ) ||
+                           // Action 2: Bootstrapped supervisor ensures supervisor/approved state on own record
+                           (
+                             'email' in existing() &&
+                             incoming().email == existing().email &&
+                             isBootstrappedSupervisor() &&
+                             isOwner(memberId) &&
+                             incoming().role == 'supervisor' &&
+                             incoming().status == 'approved' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'status', 'updatedAt'])
+                           ) ||
+                           // Action 3: Supervisor approves, blocks, edits, links, or grants/revokes supervisor role
+                           (
+                             'email' in existing() &&
+                             incoming().email == existing().email &&
+                             isSupervisor(workspaceId) &&
+                             (existing().email != 'alex.calle.amayo@gmail.com' || (incoming().role == 'supervisor' && incoming().status == 'approved')) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'linkedEmployeeId', 'updatedAt'])
+                           ) ||
+                           // Action 4: One-time safe migration for legacy member docs created before email/status RBAC existed
+                           (
+                             !('email' in existing()) &&
+                             isOwner(memberId) &&
+                             incoming().email == request.auth.token.email.lower() &&
+                             (
+                               (isBootstrappedSupervisor() && incoming().role == 'supervisor' && incoming().status == 'approved') ||
+                               (incoming().role == 'usuario' && incoming().status == 'pending')
+                             ) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoUrl', 'role', 'status', 'updatedAt'])
+                           )
+                         );
+
+        // Only a Supervisor may delete a user profile (primary supervisor cannot be deleted)
+        allow delete: if hasVerifiedEmail() &&
+                         isValidId(workspaceId) &&
+                         isValidId(memberId) &&
+                         isAllowedWorkspace(workspaceId) &&
+                         isSupervisor(workspaceId) &&
+                         (!('email' in existing()) || existing().email != 'alex.calle.amayo@gmail.com');
+      }
+
+      // --- 2b. SHARED WORKSPACE DATA SECTIONS (READ: ALL APPROVED MEMBERS, WRITE: SUPERVISOR ONLY) ---
+      match /sections/{sectionId} {
+        allow get: if hasVerifiedEmail() &&
+                      isValidId(workspaceId) &&
+                      isValidId(sectionId) &&
+                      isAllowedWorkspace(workspaceId) &&
+                      isAllowedSectionId(sectionId) &&
+                      isApprovedMember(workspaceId);
+
+        allow list: if false;
+
+        allow create: if hasVerifiedEmail() &&
+                         isValidId(workspaceId) &&
+                         isValidId(sectionId) &&
+                         isAllowedWorkspace(workspaceId) &&
+                         isAllowedSectionId(sectionId) &&
+                         isValidSection(incoming(), sectionId) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().revision == 1 &&
+                         incoming().keys().hasAll(['sectionKey', 'payload', 'revision', 'createdByUid', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['sectionKey', 'payload', 'revision', 'createdByUid', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         isSupervisor(workspaceId);
+
+        allow update: if hasVerifiedEmail() &&
+                         isValidId(workspaceId) &&
+                         isValidId(sectionId) &&
+                         isAllowedWorkspace(workspaceId) &&
+                         isAllowedSectionId(sectionId) &&
+                         isValidSection(incoming(), sectionId) &&
+                         isSupervisor(workspaceId) &&
+                         incoming().sectionKey == existing().sectionKey &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().revision == existing().revision + 1 &&
+                         (
+                           // Action: Sync updated section data in real time
+                           incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'revision', 'updatedByUid', 'updatedByName', 'updatedAt'])
+                         );
+
+        allow delete: if false;
+      }
+    }
+  }
+}
